@@ -5,7 +5,7 @@
 //! Nothing in this module accepts a "latest" after pinning.
 
 use alloy::eips::{BlockId, BlockNumberOrTag};
-use alloy::primitives::{address, Address, Bytes, TxHash, B256, U256};
+use alloy::primitives::{address, Address, Bytes, Selector, TxHash, B256, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::sol;
 use alloy::sol_types::SolCall;
@@ -16,7 +16,7 @@ use crate::error::{Result, RpcError};
 /// Multicall3, at the same address on every chain it is deployed to.
 pub const CANONICAL_MULTICALL3: Address = address!("cA11bde05977b3631167028862bE2a173976CA11");
 
-/// Default requests in flight, across every watch sharing this client.
+/// Default requests in flight, across every check sharing this client.
 ///
 /// Low, because the shipped endpoint is a free public one that returns 429 well before a
 /// paid provider would. Raise it in config when pointing at something that can take it —
@@ -83,6 +83,16 @@ pub struct PinnedBlock {
     pub timestamp: u64,
 }
 
+/// One transaction an account signed, as much of it as an activity match needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SentTx {
+    pub nonce: u64,
+    /// `None` for contract creation.
+    pub to: Option<Address>,
+    /// `None` when the calldata is shorter than a selector, e.g. a plain transfer.
+    pub selector: Option<Selector>,
+}
+
 impl PinnedBlock {
     pub fn block_id(&self) -> BlockId {
         BlockId::Number(BlockNumberOrTag::Number(self.number))
@@ -134,11 +144,11 @@ impl CallOutcome {
 pub struct Client {
     provider: alloy::providers::DynProvider,
     multicall3: Address,
-    /// Caps requests in flight. Watches run concurrently and some — the activity search
+    /// Caps requests in flight. Checks run concurrently and some — the activity search
     /// especially — issue many small calls, which is enough to earn a 429 from a public
     /// endpoint. Throttling here beats every call site remembering to be polite.
     permits: std::sync::Arc<tokio::sync::Semaphore>,
-    /// Largest `eth_getLogs` span this endpoint has accepted. Shared across watches so the
+    /// Largest `eth_getLogs` span this endpoint has accepted. Shared across checks so the
     /// provider's limit is discovered once per process rather than per search.
     log_range: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -279,6 +289,34 @@ impl Client {
             .await
             .map_err(|e| RpcError::Transport(e.to_string()))?;
         Ok(tx.map(|t| (t.inner.signer(), t.to())))
+    }
+
+    /// A block's timestamp and the transactions `sender` signed in it.
+    ///
+    /// For locating a call that emits nothing: the nonce search finds the block, and this says
+    /// what was sent there. One full-block read, whatever the block holds.
+    pub async fn sent_in_block(&self, number: u64, sender: Address) -> Result<(u64, Vec<SentTx>)> {
+        let _permit = self.permit().await;
+        use alloy::consensus::Transaction as _;
+        let block = self
+            .provider
+            .get_block_by_number(BlockNumberOrTag::Number(number))
+            .full()
+            .await
+            .map_err(|e| RpcError::Transport(e.to_string()))?
+            .ok_or(RpcError::BlockUnavailable { number })?;
+
+        let sent = block
+            .transactions
+            .txns()
+            .filter(|t| t.inner.signer() == sender)
+            .map(|t| SentTx {
+                nonce: t.nonce(),
+                to: t.to(),
+                selector: t.input().get(..4).map(Selector::from_slice),
+            })
+            .collect();
+        Ok((block.header.timestamp, sent))
     }
 
     /// Outbound transaction count at a specific height.

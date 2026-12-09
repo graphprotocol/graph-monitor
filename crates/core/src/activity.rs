@@ -8,7 +8,7 @@
 //! read, and a pruned node refuses it. When that happens the check reports unreadable — never
 //! "inactive", which would be a false alarm caused by our own infrastructure.
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::{Address, Selector, B256};
 
 use crate::rpc::{BlockSpec, Client};
 
@@ -27,7 +27,11 @@ const MAX_RANGE_SHRINKS: usize = 10;
 /// Transaction lookups issued at once when attributing logs to an account.
 const TX_LOOKUP_CONCURRENCY: usize = 8;
 
-/// Hard cap on probes, so a pathological search can never run away. Two phases of ~30 covers
+/// Transactions a call search reads before giving up. An account that does other things
+/// between calls costs one nonce search per transaction stepped over.
+const MAX_CALLS_INSPECTED: usize = 25;
+
+/// Hard cap on probes per nonce search, so a pathological search can never run away. Two phases of ~30 covers
 /// the full height of any chain we read.
 const MAX_PROBES: usize = 80;
 
@@ -41,11 +45,6 @@ pub enum Activity {
 }
 
 /// Locate the most recent outbound transaction at or before `head`.
-///
-/// Two phases: step backwards in doubling strides until a block is found with a lower nonce,
-/// then bisect. The doubling matters — an account that transacted minutes ago is found in a
-/// handful of probes, and recently-active is the common case. A naive bisection from genesis
-/// would pay ~29 archive reads every time regardless.
 pub async fn find_last_activity(
     client: &Client,
     address: alloy::primitives::Address,
@@ -61,22 +60,54 @@ pub async fn find_last_activity(
         return Ok(Activity::Never);
     }
 
+    let hi = locate_nonce(client, address, nonce, head).await?;
+
+    let block = client
+        .pin(BlockSpec::Number(hi))
+        .await
+        .map_err(|e| format!("could not read block {hi}: {e}"))?;
+
+    Ok(Activity::Last {
+        block: block.number,
+        // Measured against the pinned head, not wall clock, so the answer belongs to the same
+        // block as every other value in the cycle.
+        idle_seconds: head_timestamp.saturating_sub(block.timestamp),
+    })
+}
+
+/// The earliest block at or below `hi` whose nonce has already reached `nonce` — the block
+/// holding the transaction with nonce `nonce - 1`. The caller guarantees `nonce_at(hi) >= nonce`.
+///
+/// Two phases: step backwards in doubling strides until a block is found with a lower nonce,
+/// then bisect. The doubling matters — an account that transacted minutes ago is found in a
+/// handful of probes, and recently-active is the common case. A naive bisection from genesis
+/// would pay ~29 archive reads every time regardless.
+async fn locate_nonce(
+    client: &Client,
+    address: Address,
+    nonce: u64,
+    hi: u64,
+) -> Result<u64, String> {
     let mut probes = 0;
-    let mut probe = |_: ()| {
+    let mut probe = || {
         probes += 1;
         probes <= MAX_PROBES
+    };
+    let gave_up = || {
+        format!(
+            "gave up locating the transaction with nonce {} of {address} after {MAX_PROBES} probes",
+            nonce - 1
+        )
     };
 
     // Phase 1: find a block with a lower nonce, doubling the stride each time.
     let lower;
     let mut stride = 1u64;
     loop {
-        if !probe(()) {
-            return Err(format!(
-                "gave up locating the last transaction of {address} after {MAX_PROBES} probes"
-            ));
+        if !probe() {
+            return Err(gave_up());
         }
-        let candidate = head.saturating_sub(stride);
+        let candidate = hi.saturating_sub(stride);
         let at = client
             .nonce_at(address, candidate)
             .await
@@ -94,15 +125,12 @@ pub async fn find_last_activity(
         stride = stride.saturating_mul(2);
     }
 
-    // Phase 2: bisect for the earliest block at which the nonce already reached its current
-    // value. That block is the one containing the last transaction.
+    // Phase 2: bisect for the earliest block at which the nonce already reached `nonce`.
     let mut lo = lower;
-    let mut hi = head;
+    let mut hi = hi;
     while lo + 1 < hi {
-        if !probe(()) {
-            return Err(format!(
-                "gave up locating the last transaction of {address} after {MAX_PROBES} probes"
-            ));
+        if !probe() {
+            return Err(gave_up());
         }
         let mid = lo + (hi - lo) / 2;
         let at = client
@@ -115,18 +143,72 @@ pub async fn find_last_activity(
             hi = mid;
         }
     }
+    Ok(hi)
+}
 
-    let block = client
-        .pin(BlockSpec::Number(hi))
+/// Find the most recent transaction `account` sent to `to` — calling `selector`, when given —
+/// searching back from `head` no further than `lookback_seconds`.
+///
+/// For contracts that emit nothing, such as a DataEdge, there is no log to search. The nonce
+/// is the index instead: locate the block of the newest transaction, read what was sent there,
+/// and step back one transaction at a time until one matches. An account that only ever calls
+/// the target matches on the first step. Archive-only, like the nonce search it builds on.
+pub async fn find_last_call(
+    client: &Client,
+    account: Address,
+    to: Address,
+    selector: Option<Selector>,
+    head: u64,
+    head_timestamp: u64,
+    lookback_seconds: u64,
+) -> Result<Activity, String> {
+    let cutoff = head_timestamp.saturating_sub(lookback_seconds);
+    let mut nonce = client
+        .nonce_at(account, head)
         .await
-        .map_err(|e| format!("could not read block {hi}: {e}"))?;
+        .map_err(|e| format!("could not read nonce of {account}: {e}"))?;
+    let mut hi = head;
 
-    Ok(Activity::Last {
-        block: block.number,
-        // Measured against the pinned head, not wall clock, so the answer belongs to the same
-        // block as every other value in the cycle.
-        idle_seconds: head_timestamp.saturating_sub(block.timestamp),
-    })
+    for _ in 0..MAX_CALLS_INSPECTED {
+        if nonce == 0 {
+            return Ok(Activity::Never);
+        }
+        let block = locate_nonce(client, account, nonce, hi).await?;
+        let (timestamp, sent) = client
+            .sent_in_block(block, account)
+            .await
+            .map_err(|e| format!("could not read block {block}: {e}"))?;
+
+        let matched = sent
+            .iter()
+            .any(|tx| tx.to == Some(to) && selector.is_none_or(|s| tx.selector == Some(s)));
+        if matched {
+            // A match older than the lookback still reports its age; the check decides it
+            // does not count as seen, the same as an old subgraph record.
+            return Ok(Activity::Last {
+                block,
+                idle_seconds: head_timestamp.saturating_sub(timestamp),
+            });
+        }
+        if timestamp <= cutoff {
+            return Ok(Activity::Never);
+        }
+
+        // Continue below the lowest nonce sent in this block. The nonce rose here, so the
+        // account sent something; finding nothing means the endpoint disagrees with itself.
+        nonce = sent.iter().map(|tx| tx.nonce).min().ok_or_else(|| {
+            format!("nonce of {account} changed at block {block}, but the block holds no transaction from it")
+        })?;
+        hi = block.saturating_sub(1);
+    }
+
+    // Out of budget before reaching the horizon. As with the log search, `Never` here would
+    // blame the account for the limits of the search.
+    Err(format!(
+        "inspected the last {MAX_CALLS_INSPECTED} transactions of {account} without finding a \
+         call to {to} or reaching the {}h lookback; shorten the lookback",
+        lookback_seconds / 3600
+    ))
 }
 
 #[cfg(test)]
@@ -155,7 +237,7 @@ mod tests {
     fn event_signatures_hash_to_the_topics_seen_on_chain() {
         // Observed topic0 values from Arbitrum One. A typo in a signature yields a filter that
         // silently matches nothing, which would read as "inactive" — the exact false alarm
-        // this watch exists to avoid.
+        // this check exists to avoid.
         for (sig, expected) in [
             (
                 "Log(bytes)",
@@ -306,7 +388,7 @@ pub async fn find_last_event(
     for _ in 0..MAX_LOG_REQUESTS {
         // Providers cap the span and the cap is not discoverable up front, so a rejection
         // narrows the window and retries the same window immediately. Learning happens on the
-        // client, so every later request and every other watch benefits.
+        // client, so every later request and every other check benefits.
         let mut shrinks = 0;
         let (logs, start) = loop {
             let span = client.log_range();
@@ -385,7 +467,7 @@ pub async fn find_last_event(
 
     // Out of budget before reaching the horizon. Reporting `Never` here would render as
     // "no activity", which is a false negative caused by the endpoint rather than by the
-    // account — exactly the confusion this watch exists to prevent.
+    // account — exactly the confusion this check exists to prevent.
     Err(format!(
         "searched {scanned} blocks without reaching the {}h lookback; this endpoint caps log \
          queries at {} blocks, so raise max_log_range, shorten the lookback, or use a provider \
