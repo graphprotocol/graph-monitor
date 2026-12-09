@@ -58,6 +58,10 @@ SubgraphAvailabilityManager = "0x1cb555359319a94280acf85372ac2323aae2f5fd"
 RewardsEligibilityContract  = "0x02753BaE61C08AbD4351Bce7F48524935C2Cc78E"
 L2Curation                  = "0x22d78fb4bc72e191C765807f8891B5e1785C8014"
 
+[addresses.gnosis]
+QoSOracle                   = "0x8CBBE43F97f80efa6bA0A95F3d544e03f84dB0Ce"
+QoSDataEdge                 = "0x5b4293B4c0F36Cb5D4448950830BC777759B6C4F"
+
 # ---------------------------------------------------------------------------------------
 # Accounts
 # ---------------------------------------------------------------------------------------
@@ -119,6 +123,18 @@ checks  = ["eth"]
   [accounts.arbitrum-one.activity]
   emitter = "RewardsEligibilityContract"
   event   = "IndexerEligibilityRenewed(address,address)"
+
+
+# QoS
+[[accounts.gnosis]]
+address = "QoSOracle"
+group   = "oracles"
+checks  = ["eth"]
+
+  # Posts to a DataEdge, which emits no event, so activity is a call rather than a log.
+  [accounts.gnosis.activity]
+  to       = "QoSDataEdge"
+  selector = "0x53b73447"
 
 # Upgrade indexer curation bot
 [[accounts.arbitrum-one]]

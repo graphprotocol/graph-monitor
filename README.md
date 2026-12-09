@@ -138,7 +138,23 @@ address = "0x..."
 label   = "MyWallet"
 group   = "infra"
 checks  = ["eth", "grt"]    # also "activity"; a remediate or activity block implies its check
+
+  # Optional: what counts as activity. Without it, "activity" is the last transaction sent.
+  [accounts.arbitrum-one.activity]
+  emitter = "SubgraphAvailabilityManager"         # an event...
+  event   = "OracleVote(bytes32,bool,uint256,uint256)"
+  # to       = "QoSDataEdge"                      # ...or a call, for targets that emit nothing
+  # selector = "0x53b73447"                       # optional
+  lookback = "7d"                                 # how far a search looks back
 ```
+
+Activity comes in three kinds. With no `activity` block, it is the account's last transaction of
+any kind, found by searching historical nonces. An event activity (`emitter` + `event`, and
+`match = "from"` or `"to"`) is the last matching log whose transaction involves the account. A
+subgraph source can answer it, and otherwise it reads logs, which works on a pruned node. A call
+activity (`to`, optionally `selector`) is the last transaction the account sent to that contract.
+It is for contracts that emit no event, such as a DataEdge. It steps back through the account's
+nonces until a transaction matches, so like the nonce search it needs an archive endpoint.
 
 | Environment variable | Same as |
 |---|---|

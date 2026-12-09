@@ -137,7 +137,9 @@ impl Engine {
                 .accounts
                 .iter()
                 .filter_map(|a| {
-                    let spec = a.activity.as_ref()?;
+                    let Some(crate::config::ActivitySpec::Event(spec)) = &a.activity else {
+                        return None;
+                    };
                     (spec.matches == crate::activity::TxMatch::From).then_some((
                         spec.emitter.address,
                         spec.topic0,

@@ -327,7 +327,7 @@ impl<'a> ReadCtx<'a> {
     pub async fn last_event(
         &self,
         address: Address,
-        spec: &crate::config::ActivitySpec,
+        spec: &crate::config::EventActivity,
     ) -> Result<crate::activity::Activity, String> {
         use crate::activity::{Activity, TxMatch};
         use crate::subgraph::ActivityLookup;
@@ -352,6 +352,25 @@ impl<'a> ReadCtx<'a> {
             spec.emitter.address,
             spec.topic0,
             spec.matches,
+            self.block.number,
+            self.block.timestamp,
+            spec.lookback.as_secs(),
+        )
+        .await
+    }
+
+    /// The most recent transaction this account sent to the call's target. Never from the
+    /// subgraph, which indexes events; always a nonce search, so archive-only.
+    pub async fn last_call(
+        &self,
+        address: Address,
+        spec: &crate::config::CallActivity,
+    ) -> Result<crate::activity::Activity, String> {
+        crate::activity::find_last_call(
+            self.client,
+            address,
+            spec.to.address,
+            spec.selector,
             self.block.number,
             self.block.timestamp,
             spec.lookback.as_secs(),
@@ -397,12 +416,12 @@ fn is_state_unavailable(error: &str) -> bool {
 mod tests {
     use super::*;
     use crate::activity::{Activity, TxMatch};
-    use crate::config::{ActivitySpec, Spender};
+    use crate::config::{EventActivity, Spender};
     use crate::subgraph::{activity_id, ActivityIndex};
 
-    fn spec(matches: TxMatch) -> ActivitySpec {
+    fn spec(matches: TxMatch) -> EventActivity {
         let event = "OracleVote(bytes32,bool,uint256,uint256)";
-        ActivitySpec {
+        EventActivity {
             emitter: Spender {
                 display: "SubgraphAvailabilityManager".into(),
                 address: Address::repeat_byte(0xaa),

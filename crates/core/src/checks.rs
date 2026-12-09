@@ -12,7 +12,7 @@ use crate::check::{
     remediation_for, Asset, Check, CheckId, Measurement, Observation, RemediationIntent, Subject,
     Unit,
 };
-use crate::config::{RemediationSpec, ResolvedAccount, Spender};
+use crate::config::{ActivitySpec, CallActivity, RemediationSpec, ResolvedAccount, Spender};
 use crate::read::{ReadCtx, ReadPlan, ETH_DECIMALS};
 use crate::units::Amount;
 
@@ -278,16 +278,20 @@ impl Check for ActivityCheck {
             // An event check says what the account is *supposed to be doing*, and reads logs
             // rather than historical state — so unlike the nonce search it works on a pruned
             // endpoint.
-            Some(spec) => ctx.last_event(self.account.address, spec).await,
+            Some(ActivitySpec::Event(spec)) => ctx.last_event(self.account.address, spec).await,
+            // A call check says the same for targets that emit nothing. It walks the nonce,
+            // so it is archive-only.
+            Some(ActivitySpec::Call(spec)) => ctx.last_call(self.account.address, spec).await,
             None => ctx.last_activity(self.account.address).await,
         }
     }
 
     fn observe(&self, activity: &Self::Reading) -> Observation {
         let subject = self.subject();
-        let what = match &self.account.activity {
-            Some(spec) => spec.event.clone(),
-            None => "a transaction".to_string(),
+        let did = match &self.account.activity {
+            Some(ActivitySpec::Event(spec)) => format!("did {}", spec.event),
+            Some(ActivitySpec::Call(spec)) => format!("made {}", call_phrase(spec)),
+            None => "did a transaction".to_string(),
         };
         match activity {
             // No last-activity timestamp exists, so none is invented. `ever_transacted = 0`
@@ -296,9 +300,14 @@ impl Check for ActivityCheck {
             // nonce check it means nonce zero. Either way no age exists, so none is reported —
             // inventing one would be fabricating an observation.
             Activity::Never => Observation::new(match &self.account.activity {
-                Some(spec) => format!(
+                Some(ActivitySpec::Event(spec)) => format!(
                     "{} has not emitted {} within the lookback",
                     self.account.label, spec.event
+                ),
+                Some(ActivitySpec::Call(spec)) => format!(
+                    "{} has not made {} within the lookback",
+                    self.account.label,
+                    call_phrase(spec)
                 ),
                 None => format!("{} has never sent a transaction", self.account.label),
             })
@@ -323,7 +332,7 @@ impl Check for ActivityCheck {
                 block,
                 idle_seconds,
             } => Observation::new(format!(
-                "{} last did {what} {} ago, at block {block}",
+                "{} last {did} {} ago, at block {block}",
                 self.account.label,
                 humanize(*idle_seconds)
             ))
@@ -338,7 +347,7 @@ impl Check for ActivityCheck {
                 // Seen means seen within the lookback. A subgraph can know of activity older
                 // than that: its idle time is still reported, but it does not count as seen.
                 value: match &self.account.activity {
-                    Some(spec) if *idle_seconds > spec.lookback.as_secs() => 0.0,
+                    Some(spec) if *idle_seconds > spec.lookback().as_secs() => 0.0,
                     _ => 1.0,
                 },
                 unit: Unit::Boolean,
@@ -354,6 +363,14 @@ impl Check for ActivityCheck {
                 },
             ),
         }
+    }
+}
+
+/// "a call to QoSDataEdge", with the selector when the check names one.
+fn call_phrase(spec: &CallActivity) -> String {
+    match spec.selector {
+        Some(selector) => format!("a call to {} ({selector})", spec.to.display),
+        None => format!("a call to {}", spec.to.display),
     }
 }
 
@@ -502,7 +519,7 @@ mod tests {
     fn activity_older_than_the_lookback_keeps_its_age_but_is_not_seen() {
         let event = "OracleVote(bytes32,bool,uint256,uint256)";
         let mut acc = account();
-        acc.activity = Some(crate::config::ActivitySpec {
+        acc.activity = Some(ActivitySpec::Event(crate::config::EventActivity {
             emitter: crate::config::Spender {
                 display: "SubgraphAvailabilityManager".into(),
                 address: Address::repeat_byte(0xaa),
@@ -511,7 +528,7 @@ mod tests {
             topic0: alloy::primitives::keccak256(event.as_bytes()),
             lookback: std::time::Duration::from_secs(7 * 86_400),
             matches: crate::activity::TxMatch::From,
-        });
+        }));
         let check = ActivityCheck {
             network: "arbitrum-one".into(),
             account: acc,

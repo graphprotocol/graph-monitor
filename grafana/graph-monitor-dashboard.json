@@ -845,7 +845,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "max by (network, group, owner, spender) (gm_allowance_unlimited{network=~\"$network\", group=~\"$group\"})",
+                        "expr": "max by (network, group, owner, spender) ((gm_allowance_unlimited{network=~\"$network\", group=~\"$group\"} or gm_account_allowance_unlimited{network=~\"$network\", group=~\"$group\"}))",
                         "format": "table",
                         "instant": true,
                         "range": false
@@ -867,7 +867,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "max by (network, group, owner, spender) (gm_allowance_exact_max{network=~\"$network\", group=~\"$group\"})",
+                        "expr": "max by (network, group, owner, spender) ((gm_allowance_exact_max{network=~\"$network\", group=~\"$group\"} or gm_account_allowance_exact_max{network=~\"$network\", group=~\"$group\"}))",
                         "format": "table",
                         "instant": true,
                         "range": false
@@ -889,7 +889,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "max by (network, group, owner, spender) (gm_allowance_grt{network=~\"$network\", group=~\"$group\"})",
+                        "expr": "max by (network, group, owner, spender) ((gm_allowance_grt{network=~\"$network\", group=~\"$group\"} or gm_account_allowance_grt{network=~\"$network\", group=~\"$group\"}))",
                         "format": "table",
                         "instant": true,
                         "range": false
@@ -1052,6 +1052,95 @@
                     ]
                   }
                 ]
+              }
+            }
+          }
+        }
+      },
+      "panel-32": {
+        "kind": "Panel",
+        "spec": {
+          "id": 32,
+          "title": "GRT allowance",
+          "description": "Unlimited approvals are left out: at ~1.157e59 they would flatten every other line. See the Unlimited column in the table.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "${datasource}"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "max by (owner, spender) ((gm_allowance_grt{network=~\"$network\", group=~\"$group\"} or gm_account_allowance_grt{network=~\"$network\", group=~\"$group\"})) unless on (owner, spender) (max by (owner, spender) ((gm_allowance_unlimited{network=~\"$network\", group=~\"$group\"} or gm_account_allowance_unlimited{network=~\"$network\", group=~\"$group\"})) == 1)",
+                        "instant": false,
+                        "legendFormat": "{{owner}} → {{spender}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "displayMode": "table",
+                  "placement": "right",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "axisPlacement": "auto",
+                    "drawStyle": "line",
+                    "fillOpacity": 6,
+                    "gradientMode": "opacity",
+                    "lineWidth": 2,
+                    "showPoints": "never",
+                    "spanNulls": true
+                  }
+                },
+                "overrides": []
               }
             }
           }
@@ -3064,11 +3153,24 @@
                       "spec": {
                         "x": 0,
                         "y": 0,
-                        "width": 24,
-                        "height": 7,
+                        "width": 12,
+                        "height": 8,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-18"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 12,
+                        "y": 0,
+                        "width": 12,
+                        "height": 8,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-32"
                         }
                       }
                     }
