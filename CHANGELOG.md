@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/graphprotocol/graph-monitor/compare/v0.1.3...v0.1.4) (2026-12-09)
+
+
+### Features
+
+* **activity:** allow monitoring based on contract call selectors ([4e1e417](https://github.com/graphprotocol/graph-monitor/commit/4e1e4175765af3e69fc01fd12d0fcfb338c3d568))
+
 ## [0.1.3](https://github.com/graphprotocol/graph-monitor/compare/v0.1.2...v0.1.3) (2026-11-05)
 
 
