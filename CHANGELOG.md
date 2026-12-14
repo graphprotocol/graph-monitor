@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5](https://github.com/graphprotocol/graph-monitor/compare/v0.1.4...v0.1.5) (2026-12-14)
+
+
+### Features
+
+* add dispute tracking ([65a94f7](https://github.com/graphprotocol/graph-monitor/commit/65a94f71b5e96a1eb7bfaf5efa4cca317882cdae))
+* add dispute tracking ([0607785](https://github.com/graphprotocol/graph-monitor/commit/06077853f57a46d477d9d6893b1bf708fb302543))
+
 ## [0.1.4](https://github.com/graphprotocol/graph-monitor/compare/v0.1.3...v0.1.4) (2026-12-09)
 
 
