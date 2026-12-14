@@ -1,0 +1,19 @@
+# EpochBlockOracle posts once a day. Page if it misses a post.
+#
+#   28h without a post → P1   (one missed post, plus slack)
+groups:
+  - name: graph-monitor.activity
+    rules:
+      - alert: EpochBlockOracleQuiet
+        expr: |
+          max by (network, account) (gm_account_idle_seconds{account="EpochBlockOracle"}) >= 28 * 3600
+        for: 10m
+        labels:
+          team: Protocol and Network
+          priority: P1
+        annotations:
+          summary: "EpochBlockOracle has not posted for {{ $value | humanizeDuration }}"
+          description: >-
+            The Epoch Block Oracle posts epoch block numbers once a day and has missed its
+            latest post. Indexers cannot close allocations on networks without a posted
+            epoch block. Check the oracle's logs and its ETH balance.

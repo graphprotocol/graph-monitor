@@ -34,6 +34,7 @@ it could not read and says why. Could not read is never zero.
 | Allowance | owner → spender pair | rpc | `gm_allowance_grt`, `_unlimited`, `_exact_max` (network, group, owner, spender) | – |
 | Subgraph health | subgraph / deployment | the subgraph itself (gateway or url) | `gm_subgraph_up`, `_block_height`, `_blocks_behind`, `_lag_seconds` (network, subgraph, deployment) | – |
 | Solo deployments | network, measured per indexer | subgraph source | `gm_indexer_solo_deployments`, `gm_indexer_solo_signal_grt` (network, indexer) | – |
+| Disputes | network, measured per pending dispute | subgraph source | `gm_dispute_created_timestamp`, `gm_dispute_deadline_timestamp` (network, dispute, type, indexer, fisherman) | – |
 
 Subjects are declared where they live in config: `[[accounts.<network>]]` expands into account
 and allowance checks, `[[subgraphs.<network>]]` into subgraph checks, and

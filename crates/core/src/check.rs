@@ -2,8 +2,8 @@
 //!
 //! The tool has two parts: **sources** it reads from (verified every cycle, see `source.rs`),
 //! and **checks** it runs against what they serve. Every check is about a **subject** — an
-//! account, an allowance, a subgraph, an indexer, or the network as a whole — and the subject
-//! decides how a check's results are labelled everywhere they appear.
+//! account, an allowance, a subgraph, an indexer, a dispute, or the network as a whole — and
+//! the subject decides how a check's results are labelled everywhere they appear.
 //!
 //! A check reads state and reports it. It does **not** decide whether a value is acceptable —
 //! thresholds and alerting belong to Grafana (see `specs/CHECKS_PLAN.md`, decision 8). Two
@@ -68,6 +68,13 @@ pub enum Subject {
     },
     /// An indexer, as a protocol participant.
     Indexer { indexer: Address },
+    /// A dispute in the DisputeManager. `kind` is `Query`, `Indexing` or `IndexingFee`.
+    Dispute {
+        dispute: String,
+        kind: String,
+        indexer: Address,
+        fisherman: Address,
+    },
     /// The network as a whole: checks about the protocol rather than any one participant.
     Network,
 }
@@ -80,6 +87,7 @@ impl Subject {
             Subject::Allowance { .. } => "allowance",
             Subject::Subgraph { .. } => "subgraph",
             Subject::Indexer { .. } => "indexer",
+            Subject::Dispute { .. } => "dispute",
             Subject::Network => "network",
         }
     }
@@ -95,6 +103,7 @@ impl Subject {
             } => format!("{subgraph}@{d}"),
             Subject::Subgraph { subgraph, .. } => subgraph.clone(),
             Subject::Indexer { indexer } => format!("{indexer:#x}"),
+            Subject::Dispute { dispute, .. } => dispute.clone(),
             Subject::Network => "network".to_string(),
         }
     }
@@ -132,6 +141,8 @@ pub enum Unit {
     Count,
     /// A 1/0 classification — exact, unlike the value it describes.
     Boolean,
+    /// A point in time, unix seconds.
+    Timestamp,
 }
 
 impl Unit {
@@ -142,6 +153,7 @@ impl Unit {
             Unit::Seconds => "s",
             Unit::Count => "",
             Unit::Boolean => "",
+            Unit::Timestamp => "unix",
         }
     }
 }

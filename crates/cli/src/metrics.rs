@@ -12,6 +12,7 @@ use graph_monitor_core::checks::{
     M_ACTIVITY_SEEN, M_ALLOWANCE, M_ALLOWANCE_EXACT_MAX, M_ALLOWANCE_UNLIMITED, M_ETH_BALANCE,
     M_EVER_TRANSACTED, M_GRT_BALANCE, M_IDLE_SECONDS, M_REMEDIATION_BELOW,
 };
+use graph_monitor_core::disputes::{M_DISPUTE_CREATED, M_DISPUTE_DEADLINE};
 use graph_monitor_core::engine::CycleReport;
 use graph_monitor_core::remediate::RemediationReport;
 use graph_monitor_core::solo::{M_SOLO_DEPLOYMENTS, M_SOLO_SIGNAL};
@@ -41,6 +42,7 @@ const ALLOWANCE_LABELS: &[&str] = &["network", "group", "owner", "spender"];
 /// `deployment` is empty for the published version, and the `Qm…` id for a listed deployment.
 const SUBGRAPH_LABELS: &[&str] = &["network", "subgraph", "deployment"];
 const INDEXER_LABELS: &[&str] = &["network", "indexer"];
+const DISPUTE_LABELS: &[&str] = &["network", "dispute", "type", "indexer", "fisherman"];
 const NETWORK_LABELS: &[&str] = &["network"];
 
 /// The values of `labels_for(subject.kind())`, in order.
@@ -64,6 +66,17 @@ fn subject_labels(network: &str, subject: &Subject) -> Vec<String> {
             deployment,
         } => out.extend([subgraph.clone(), deployment.clone().unwrap_or_default()]),
         Subject::Indexer { indexer } => out.push(format!("{indexer:#x}")),
+        Subject::Dispute {
+            dispute,
+            kind,
+            indexer,
+            fisherman,
+        } => out.extend([
+            dispute.clone(),
+            kind.clone(),
+            format!("{indexer:#x}"),
+            format!("{fisherman:#x}"),
+        ]),
         Subject::Network => {}
     }
     out
@@ -75,6 +88,7 @@ fn labels_for(kind: &str) -> &'static [&'static str] {
         "allowance" => ALLOWANCE_LABELS,
         "subgraph" => SUBGRAPH_LABELS,
         "indexer" => INDEXER_LABELS,
+        "dispute" => DISPUTE_LABELS,
         _ => NETWORK_LABELS,
     }
 }
@@ -145,6 +159,10 @@ pub struct Metrics {
     // Network checks, measured per indexer.
     pub solo_deployments: IntGaugeVec,
     pub solo_signal: GaugeVec,
+
+    // Network checks, measured per pending dispute.
+    pub dispute_created: IntGaugeVec,
+    pub dispute_deadline: IntGaugeVec,
 
     // Readability and faults, per subject kind.
     pub account_health: CheckHealth,
@@ -280,6 +298,20 @@ impl Metrics {
                 INDEXER_LABELS
             )
             .unwrap(),
+            dispute_created: register_int_gauge_vec!(
+                "gm_dispute_created_timestamp",
+                "Unix time the dispute was created. Pending disputes only: a resolved one is \
+                 absent",
+                DISPUTE_LABELS
+            )
+            .unwrap(),
+            dispute_deadline: register_int_gauge_vec!(
+                "gm_dispute_deadline_timestamp",
+                "Unix time after which the fisherman may cancel the dispute (cancellableAt). \
+                 Alert on this - time() for time left",
+                DISPUTE_LABELS
+            )
+            .unwrap(),
             account_health: CheckHealth::new("account"),
             allowance_health: CheckHealth::new("allowance"),
             subgraph_health: CheckHealth::new("subgraph"),
@@ -388,6 +420,8 @@ impl Metrics {
             &self.subgraph_block_height,
             &self.subgraph_blocks_behind,
             &self.solo_deployments,
+            &self.dispute_created,
+            &self.dispute_deadline,
             &self.source_up,
             &self.source_block_height,
             &self.source_fault,
@@ -459,7 +493,9 @@ impl Metrics {
             Subject::Account { .. } => &self.account_health,
             Subject::Allowance { .. } => &self.allowance_health,
             Subject::Subgraph { .. } => &self.subgraph_health,
-            Subject::Indexer { .. } | Subject::Network => &self.network_health,
+            Subject::Indexer { .. } | Subject::Dispute { .. } | Subject::Network => {
+                &self.network_health
+            }
         }
     }
 
@@ -532,6 +568,14 @@ impl Metrics {
                     .with_label_values(&l)
                     .set(m.value as i64),
                 M_SOLO_SIGNAL => self.solo_signal.with_label_values(&l).set(m.value),
+                M_DISPUTE_CREATED => self
+                    .dispute_created
+                    .with_label_values(&l)
+                    .set(m.value as i64),
+                M_DISPUTE_DEADLINE => self
+                    .dispute_deadline
+                    .with_label_values(&l)
+                    .set(m.value as i64),
                 other => {
                     debug_assert!(false, "unmapped measurement {other}");
                     tracing::warn!(measurement = other, "measurement has no metric");
@@ -584,6 +628,7 @@ pub const CHECK_KINDS: &[&str] = &[
     "activity",
     "subgraph",
     graph_monitor_core::solo::KIND,
+    graph_monitor_core::disputes::KIND,
 ];
 
 /// Metric label for the asset a measurement describes.

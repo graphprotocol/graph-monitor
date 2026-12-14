@@ -625,6 +625,7 @@ fn print_config(resolved: &Resolved, cmd: &ConfigCommand, json: bool) -> Result<
                             "remediates": a.eth_remediate.is_some() || a.grt_remediate.is_some(),
                         })).collect::<Vec<_>>(),
                         "solo_deployments": resolved.solo_deployments,
+                        "disputes": resolved.disputes,
                         "subgraphs": resolved.subgraphs.iter().map(|s| serde_json::json!({
                             "network": s.network,
                             "subgraph": s.subgraph,
@@ -741,12 +742,14 @@ fn print_config(resolved: &Resolved, cmd: &ConfigCommand, json: bool) -> Result<
                     print!("{}", table.render());
                 }
 
-                if !resolved.solo_deployments.is_empty() {
-                    println!();
-                    println!(
-                        "Network checks: solo_deployments on {}",
-                        resolved.solo_deployments.join(", ")
-                    );
+                for (check, networks) in [
+                    ("solo_deployments", &resolved.solo_deployments),
+                    ("disputes", &resolved.disputes),
+                ] {
+                    if !networks.is_empty() {
+                        println!();
+                        println!("Network checks: {check} on {}", networks.join(", "));
+                    }
                 }
             }
         }

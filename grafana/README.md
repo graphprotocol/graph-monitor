@@ -44,8 +44,9 @@ discarded forty digits by then, so comparing the raw gauge against `2^255` gives
 
 ## Alert rules
 
-No rules ship right now; alerting is being redesigned. These are the queries worth starting
-from. Aggregate away scrape-time labels like `pod` (`max by (…)`) so restarts don't duplicate
+`alerts-disputes.yaml` ships the dispute rules: one when a dispute opens, one per stage as its
+deadline nears (14, 7, 3 and 1 days left), and one once it has passed. Other rules are being
+redesigned; these are the queries worth starting from. Aggregate away scrape-time labels like `pod` (`max by (…)`) so restarts don't duplicate
 alerts, and keep rules in git next to this file rather than defining them in the UI, so a rule
 and the config it depends on review together.
 
@@ -135,6 +136,7 @@ Every series is labelled by its check's **subject**, so the labels name what it 
 | allowance | `network`, `group`, `owner`, `spender` |
 | subgraph | `network`, `subgraph`, `deployment` (empty for the published version) |
 | indexer | `network`, `indexer` |
+| dispute | `network`, `dispute` (bytes32 id), `type`, `indexer`, `fisherman` |
 | network | `network` |
 
 | Metric | Type | Notes |
@@ -152,7 +154,9 @@ Every series is labelled by its check's **subject**, so the labels name what it 
 | `gm_subgraph_block_height` / `_blocks_behind` / `_lag_seconds` | gauge | Latest indexed block, gap to the RPC head (absent when the RPC is down), age against the clock |
 | `gm_indexer_solo_deployments` | gauge | Deployments the indexer alone is allocated to, with signal, not denied. Indexers with none are absent |
 | `gm_indexer_solo_signal_grt` | gauge | GRT signalled on those deployments |
-| `gm_<subject>_readable` | gauge | `account`, `allowance`, `subgraph`, `network`. 1/0 per check on that subject, with a `check` label (`eth_balance`, `grt_balance`, `activity`, `allowance`, `subgraph`, `solo_deployments`) |
+| `gm_dispute_created_timestamp` | gauge | Unix time a pending dispute was created. Resolved disputes are absent |
+| `gm_dispute_deadline_timestamp` | gauge | Unix time after which the fisherman may cancel it (`cancellableAt`). Time left is this minus `time()` |
+| `gm_<subject>_readable` | gauge | `account`, `allowance`, `subgraph`, `network`. 1/0 per check on that subject, with a `check` label (`eth_balance`, `grt_balance`, `activity`, `allowance`, `subgraph`, `solo_deployments`, `disputes`) |
 | `gm_<subject>_fault` | gauge | 1 for the `kind` of what is wrong, absent while healthy. Could not read: `read_failed`, `source_unavailable`, `not_configured`, `key_rejected`. Read and judged unhealthy (subgraphs): `unreachable`, `stale`, `wrong_deployment`, `indexing_errors` |
 | `gm_check_errors_total` | counter | Unreadable checks by `network`, `check` |
 | `gm_check_duration_seconds` | histogram | Per `network`, `check` |

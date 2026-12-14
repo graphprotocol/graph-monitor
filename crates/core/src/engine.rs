@@ -3,7 +3,7 @@
 //! Sources first, then checks. Each network is a lane: its RPC is verified, its head pinned and
 //! its account checks read, independently of the others, so one chain's outage blinds only that
 //! chain's checks. Subgraph checks run alongside, each against its own chain, and network-wide
-//! checks (solo deployments) read the network's subgraph source. Every check yields a `Reading`
+//! checks (solo deployments, disputes) read the network's subgraph source. Every check yields a `Reading`
 //! with a subject; nothing downstream needs to know which kind of check produced it.
 //!
 //! One cycle produces one `CycleReport`, which every reporter — console, JSON, metrics —
@@ -113,6 +113,8 @@ pub struct Engine {
     subgraphs: Vec<SubgraphCheck>,
     /// Networks that run the solo deployments check.
     solo_deployments: Vec<String>,
+    /// Networks that run the disputes check.
+    disputes: Vec<String>,
     http: alloy::transports::http::reqwest::Client,
 }
 
@@ -197,6 +199,7 @@ impl Engine {
             subgraph_sources,
             subgraphs,
             solo_deployments: config.solo_deployments.clone(),
+            disputes: config.disputes.clone(),
             http: alloy::transports::http::reqwest::Client::new(),
         })
     }
@@ -206,6 +209,7 @@ impl Engine {
         self.lanes.iter().map(|l| l.checks.len()).sum::<usize>()
             + self.subgraphs.len()
             + self.solo_deployments.len()
+            + self.disputes.len()
     }
 
     pub fn network_count(&self) -> usize {
@@ -268,8 +272,20 @@ impl Engine {
             })
             .collect();
 
+        // The network's verified subgraph source, and its name for messages when there is none.
+        let network_source = |network: &String| {
+            let endpoint = usable.iter().find(|(n, _)| n == network).map(|(_, e)| *e);
+            let name = self
+                .subgraph_sources
+                .iter()
+                .find(|(_, c)| &c.network == network)
+                .map(|(id, _)| id.to_string())
+                .unwrap_or_else(|| format!("subgraph:{network}"));
+            (endpoint, name)
+        };
+
         // Subgraph and network-wide checks need nothing from the lanes, so they run meanwhile.
-        let (lanes, subgraphs, solo) = tokio::join!(
+        let (lanes, subgraphs, solo, disputes) = tokio::join!(
             futures::future::join_all(self.lanes.iter().zip(healths).map(|(lane, health)| {
                 let activity = usable
                     .iter()
@@ -279,14 +295,12 @@ impl Engine {
             })),
             self.timed_subgraph_checks(&heads, now),
             futures::future::join_all(self.solo_deployments.iter().map(|network| {
-                let endpoint = usable.iter().find(|(n, _)| n == network).map(|(_, e)| *e);
-                let source = self
-                    .subgraph_sources
-                    .iter()
-                    .find(|(_, c)| &c.network == network)
-                    .map(|(id, _)| id.to_string())
-                    .unwrap_or_else(|| format!("subgraph:{network}"));
+                let (endpoint, source) = network_source(network);
                 crate::solo::run(network, &self.http, endpoint, source)
+            })),
+            futures::future::join_all(self.disputes.iter().map(|network| {
+                let (endpoint, source) = network_source(network);
+                crate::disputes::run(network, &self.http, endpoint, source, now)
             }))
         );
         let subgraph_sources = self
@@ -304,6 +318,7 @@ impl Engine {
         }
         readings.extend(subgraphs);
         readings.extend(solo);
+        readings.extend(disputes);
 
         CycleReport {
             networks,
