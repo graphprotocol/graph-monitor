@@ -93,6 +93,8 @@ struct RawConfig {
 struct RawNetworkChecks {
     /// Solo deployments per indexer, read from the network's subgraph source.
     solo_deployments: Option<bool>,
+    /// Pending disputes and their deadlines, read from the network's subgraph source.
+    disputes: Option<bool>,
 }
 
 /// Inputs. RPCs today; subgraphs the tool reads from (the Graph Monitor subgraph) later.
@@ -315,6 +317,7 @@ pub struct Subgraph {
 #[derive(Debug, Default, Clone)]
 pub struct NetworkChecks {
     pub solo_deployments: bool,
+    pub disputes: bool,
 }
 
 #[derive(Debug, Default)]
@@ -502,6 +505,9 @@ impl Config {
             if let Some(on) = c.solo_deployments {
                 entry.solo_deployments = on;
             }
+            if let Some(on) = c.disputes {
+                entry.disputes = on;
+            }
         }
 
         let raw_sources = raw.sources.unwrap_or_default();
@@ -643,16 +649,24 @@ impl Config {
 
         let mut subgraphs = self.resolve_subgraphs()?;
         let mut subgraph_sources = self.resolve_subgraph_sources()?;
-        let mut solo_deployments = self.resolve_solo_deployments(&subgraph_sources)?;
+        let mut solo_deployments = self.resolve_network_check(
+            "solo_deployments",
+            |c| c.solo_deployments,
+            &subgraph_sources,
+        )?;
+        let mut disputes =
+            self.resolve_network_check("disputes", |c| c.disputes, &subgraph_sources)?;
         if let Some(want) = only {
             subgraphs.retain(|s| s.network == want);
             subgraph_sources.retain(|s| s.network == want);
             solo_deployments.retain(|n| n == want);
+            disputes.retain(|n| n == want);
         }
 
         if networks.iter().all(|n| n.accounts.is_empty())
             && subgraphs.is_empty()
             && solo_deployments.is_empty()
+            && disputes.is_empty()
         {
             return Err(ConfigError::NothingToCheck {
                 sources: self.sources.clone(),
@@ -665,6 +679,7 @@ impl Config {
             subgraph_sources,
             subgraphs,
             solo_deployments,
+            disputes,
             sources: self.sources.clone(),
             used_defaults: self.used_defaults,
         })
@@ -954,17 +969,22 @@ impl Config {
         Ok(GatewayEndpoints { base, api_key })
     }
 
-    /// Networks that run the solo deployments check. It reads the network's subgraph source,
-    /// so turning it on without one is a config error rather than a check that never reads.
-    fn resolve_solo_deployments(&self, sources: &[ResolvedSubgraphSource]) -> Result<Vec<String>> {
+    /// Networks that run one network check. Network checks read the network's subgraph source,
+    /// so turning one on without it is a config error rather than a check that never reads.
+    fn resolve_network_check(
+        &self,
+        name: &str,
+        enabled: fn(&NetworkChecks) -> bool,
+        sources: &[ResolvedSubgraphSource],
+    ) -> Result<Vec<String>> {
         let mut out = Vec::new();
         for (network, checks) in &self.checks {
-            if !checks.solo_deployments {
+            if !enabled(checks) {
                 continue;
             }
             if !sources.iter().any(|s| &s.network == network) {
                 return Err(ConfigError::InvalidValue {
-                    field: format!("checks.{network}.solo_deployments"),
+                    field: format!("checks.{network}.{name}"),
                     value: "true".to_string(),
                     reason: format!(
                         "it reads the network-monitoring subgraph; add [sources.subgraph.{network}]"
@@ -1264,6 +1284,8 @@ pub struct Resolved {
     pub subgraphs: Vec<ResolvedSubgraph>,
     /// Networks that run the solo deployments check.
     pub solo_deployments: Vec<String>,
+    /// Networks that run the disputes check.
+    pub disputes: Vec<String>,
     /// The config layers loaded, for messages.
     pub sources: Vec<String>,
     pub used_defaults: bool,
@@ -2299,6 +2321,20 @@ id = "MonitorId"
             .resolve(Some("gnosis"), None)
             .map(|r| r.solo_deployments.is_empty())
             .unwrap_or(true));
+    }
+
+    #[test]
+    fn disputes_needs_the_networks_subgraph_source() {
+        let on = "[checks.arbitrum-one]\ndisputes = true\n";
+        let err = load(on).resolve(None, None).unwrap_err().to_string();
+        assert!(err.contains("checks.arbitrum-one.disputes"), "{err}");
+
+        let config = load(&format!(
+            "{on}[sources.subgraph.arbitrum-one]\nurl = \"http://graph-node/monitor\"\n"
+        ));
+        let resolved = config.resolve(None, None).unwrap();
+        assert_eq!(resolved.disputes, ["arbitrum-one"]);
+        assert!(resolved.solo_deployments.is_empty());
     }
 
     fn activity_block(body: &str) -> Result<Resolved> {

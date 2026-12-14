@@ -10,6 +10,7 @@ use graph_monitor_core::check::{Measurement, Reading, Subject};
 use graph_monitor_core::checks::{
     humanize, M_ALLOWANCE, M_ALLOWANCE_UNLIMITED, M_ETH_BALANCE, M_GRT_BALANCE, M_IDLE_SECONDS,
 };
+use graph_monitor_core::disputes::{M_DISPUTE_CREATED, M_DISPUTE_DEADLINE};
 use graph_monitor_core::engine::CycleReport;
 use graph_monitor_core::solo::{M_SOLO_DEPLOYMENTS, M_SOLO_SIGNAL};
 use graph_monitor_core::subgraph::{
@@ -249,6 +250,10 @@ pub fn grouped(report: &CycleReport) -> String {
     let solo: Vec<&Reading> = report.of_kind(graph_monitor_core::solo::KIND).collect();
     if !solo.is_empty() {
         checks.push((solo_title(&solo), solo_table(&solo)));
+    }
+    let disputes: Vec<&Reading> = report.of_kind(graph_monitor_core::disputes::KIND).collect();
+    if !disputes.is_empty() {
+        checks.push((disputes_title(&disputes), disputes_table(&disputes)));
     }
 
     // Banners span the widest thing under them, so the parts read as blocks, up to a
@@ -742,6 +747,94 @@ fn solo_table(readings: &[&Reading]) -> String {
     table.render()
 }
 
+/// Disputes is one check per network: unreadable, or what is open and the nearest deadline.
+fn disputes_title(readings: &[&Reading]) -> String {
+    let parts: Vec<String> = readings
+        .iter()
+        .map(|r| match &r.observation {
+            Err(_) => style::alarm(&format!("{UNREADABLE} unreadable on {}", r.network)),
+            Ok(obs) => style::dim(&format!("{} on {}", obs.summary, r.network)),
+        })
+        .collect();
+    format!(
+        "{}  {}",
+        style::bold("▸ Disputes"),
+        parts.join(&style::dim(" · "))
+    )
+}
+
+/// Pending disputes, nearest deadline first.
+fn disputes_table(readings: &[&Reading]) -> String {
+    let mut table = Table::new(&[
+        ("Dispute", Align::Left),
+        ("Chain", Align::Left),
+        ("Type", Align::Left),
+        ("Indexer", Align::Left),
+        ("Created", Align::Left),
+        ("Deadline", Align::Left),
+    ]);
+    for reading in readings {
+        let obs = match &reading.observation {
+            Err(why) => {
+                table.push(vec![
+                    style::alarm(UNREADABLE),
+                    style::dim(&reading.network),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    style::alarm(&why.reason),
+                ]);
+                continue;
+            }
+            Ok(obs) => obs,
+        };
+        // (deadline, subject)
+        let mut rows: Vec<(f64, &Subject)> = obs
+            .measurements
+            .iter()
+            .filter(|m| m.name == M_DISPUTE_DEADLINE)
+            .map(|m| (m.value, &m.subject))
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if rows.is_empty() {
+            table.push(vec![
+                style::dim("none open"),
+                style::dim(&reading.network),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ]);
+        }
+        for (deadline, subject) in rows {
+            let Subject::Dispute {
+                dispute,
+                kind,
+                indexer,
+                ..
+            } = subject
+            else {
+                continue;
+            };
+            let created = obs
+                .measurements
+                .iter()
+                .find(|m| m.name == M_DISPUTE_CREATED && &m.subject == subject)
+                .map(|m| graph_monitor_core::disputes::utc(m.value))
+                .unwrap_or_default();
+            table.push(vec![
+                dispute.clone(),
+                style::dim(&reading.network),
+                kind.clone(),
+                render_address(indexer),
+                style::dim(&created),
+                graph_monitor_core::disputes::utc(deadline),
+            ]);
+        }
+    }
+    table.render()
+}
+
 /// An unlimited approval is ~1.15e59 GRT once scaled; never print that.
 fn describe_allowance_value(v: f64) -> String {
     if v >= 5.7e58 {
@@ -1011,6 +1104,17 @@ fn subject_json(subject: &Subject) -> Value {
             deployment,
         } => json!({ "subgraph": subgraph, "deployment": deployment }),
         Subject::Indexer { indexer } => json!({ "indexer": format!("{indexer:#x}") }),
+        Subject::Dispute {
+            dispute,
+            kind,
+            indexer,
+            fisherman,
+        } => json!({
+            "dispute": dispute,
+            "type": kind,
+            "indexer": format!("{indexer:#x}"),
+            "fisherman": format!("{fisherman:#x}"),
+        }),
         Subject::Network => json!({}),
     };
     v["kind"] = json!(subject.kind());
@@ -1801,6 +1905,46 @@ mod tests {
             v["checks"][0]["measurements"][0]["subject"]["indexer"],
             json!(format!("{:#x}", Address::repeat_byte(0xaa)))
         );
+    }
+
+    #[test]
+    fn disputes_list_nearest_deadline_first_with_dates() {
+        let dispute = |id: &str, deadline: u64| graph_monitor_core::disputes::Dispute {
+            id: id.to_string(),
+            kind: "Indexing".into(),
+            indexer: Address::repeat_byte(0xaa),
+            fisherman: Address::repeat_byte(0xff),
+            created_at: 1_765_000_000,
+            deadline,
+        };
+        let rows = [
+            dispute("0xlate", 1_767_500_000),
+            dispute("0xsoon", 1_766_000_000),
+        ];
+        let obs = graph_monitor_core::disputes::observe(&rows, 1_765_500_000);
+        let out = grouped(&report(vec![graph_monitor_core::disputes::reading(
+            "arbitrum-one",
+            Ok(obs),
+            Duration::ZERO,
+        )]));
+        let section = &out[out.find("Disputes").unwrap()..];
+        assert!(
+            section.contains("2 open, next deadline in 5.8d"),
+            "{section}"
+        );
+        let soon = section.find("0xsoon").expect(section);
+        let late = section.find("0xlate").expect(section);
+        assert!(soon < late, "{section}");
+        assert!(section.contains("2025-12-17 19:33 UTC"), "{section}");
+
+        let v = json(&report(vec![graph_monitor_core::disputes::reading(
+            "arbitrum-one",
+            Ok(graph_monitor_core::disputes::observe(&rows[..1], 0)),
+            Duration::ZERO,
+        )]));
+        let subject = &v["checks"][0]["measurements"][0]["subject"];
+        assert_eq!(subject["kind"], json!("dispute"));
+        assert_eq!(subject["type"], json!("Indexing"));
     }
 
     #[test]

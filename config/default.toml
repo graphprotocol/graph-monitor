@@ -244,4 +244,9 @@ id    = "Dtr9rETvwokot4BSXaD5tECanXfqfJKcvHuaaEgPDD2D"
 # network; each reads that network's subgraph source.
 #
 [checks.arbitrum-one]
+
+# Deployments with signal and a single indexer
 solo_deployments = true
+
+# Pending disputes and their deadlines. Only the Horizon DisputeManager on Arbitrum One.
+disputes = true

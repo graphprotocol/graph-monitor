@@ -9,6 +9,7 @@ pub mod activity;
 pub mod check;
 pub mod checks;
 pub mod config;
+pub mod disputes;
 pub mod engine;
 pub mod error;
 pub mod read;

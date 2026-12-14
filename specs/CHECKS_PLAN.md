@@ -49,6 +49,7 @@ Everything else is a check, and every check has a **subject**: the thing it is a
 | Allowance | owner → spender pair | rpc | `gm_allowance_grt`, `_unlimited`, `_exact_max` (network, group, owner, spender) | – |
 | Subgraph health | subgraph / deployment | the subgraph itself (gateway or url) | `gm_subgraph_up`, `_block_height`, `_blocks_behind`, `_lag_seconds` (network, subgraph, deployment) | – |
 | Solo deployments | network, measured per indexer | subgraph source | `gm_indexer_solo_deployments`, `gm_indexer_solo_signal_grt` (network, indexer) | – |
+| Disputes | network, measured per pending dispute | subgraph source | `gm_dispute_created_timestamp`, `gm_dispute_deadline_timestamp` (network, dispute, type, indexer, fisherman) | – |
 
 What follows from the subject:
 

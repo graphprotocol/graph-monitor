@@ -1,0 +1,18 @@
+# Test rule: proves a P1 from graph-monitor pages the Protocol and Network on-call in Rootly.
+# It fires as long as graph-monitor is being scraped. Delete it after the test.
+#
+# Import into a dedicated folder (not "Product"), with the data source VM graph-mainnet.
+groups:
+  - name: graph-monitor.test
+    rules:
+      - alert: GraphMonitorP1Test
+        expr: max(gm_build_info) > 0
+        for: 1m
+        labels:
+          team: Protocol and Network
+          priority: P1
+        annotations:
+          summary: "[TEST] graph-monitor P1 test, please ignore"
+          description: >-
+            End-to-end test of Grafana → Rootly paging for graph-monitor. Firing on purpose;
+            resolves when the rule is deleted.

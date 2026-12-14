@@ -1,0 +1,86 @@
+# Disputes: tell the arbitrators when one opens, and as its deadline approaches.
+#
+# The deadline is cancellableAt: after it the fisherman may cancel the dispute, so one nobody
+# acted on can go away unresolved. Arbitrators can still resolve it until then and after.
+# A dispute's series disappear once it is resolved, which resolves every alert below.
+#
+# Each deadline rule matches only its own window (14d–7d, 7d–3d, …), so a dispute moves from
+# one alert to the next instead of piling them up. Nothing here pages: all P2.
+#
+# Import into a dedicated folder (not "Product"), with the data source VM graph-mainnet.
+groups:
+  - name: graph-monitor.disputes
+    rules:
+      - alert: DisputeCreated
+        expr: |
+          time() - max by (network, dispute, type, indexer, fisherman) (gm_dispute_created_timestamp) < 86400
+        labels:
+          team: Protocol and Network
+          priority: P2
+        annotations:
+          summary: "New {{ $labels.type }} dispute against indexer {{ $labels.indexer }}"
+          description: >-
+            Dispute {{ $labels.dispute }} was opened {{ $value | humanizeDuration }} ago by
+            fisherman {{ $labels.fisherman }}. Arbitrators have 28 days to resolve it before
+            the fisherman may cancel it.
+
+      - alert: DisputeDeadline14Days
+        expr: |
+          max by (network, dispute, type, indexer, fisherman) (gm_dispute_deadline_timestamp) - time() <= 14 * 86400 > 7 * 86400
+        labels:
+          team: Protocol and Network
+          priority: P2
+        annotations:
+          summary: "Dispute against {{ $labels.indexer }}: {{ $value | humanizeDuration }} left"
+          description: >-
+            {{ $labels.type }} dispute {{ $labels.dispute }} is still pending. After its deadline
+            the fisherman may cancel it.
+
+      - alert: DisputeDeadline7Days
+        expr: |
+          max by (network, dispute, type, indexer, fisherman) (gm_dispute_deadline_timestamp) - time() <= 7 * 86400 > 3 * 86400
+        labels:
+          team: Protocol and Network
+          priority: P2
+        annotations:
+          summary: "Dispute against {{ $labels.indexer }}: {{ $value | humanizeDuration }} left"
+          description: >-
+            {{ $labels.type }} dispute {{ $labels.dispute }} is still pending. After its deadline
+            the fisherman may cancel it.
+
+      - alert: DisputeDeadline3Days
+        expr: |
+          max by (network, dispute, type, indexer, fisherman) (gm_dispute_deadline_timestamp) - time() <= 3 * 86400 > 86400
+        labels:
+          team: Protocol and Network
+          priority: P2
+        annotations:
+          summary: "Dispute against {{ $labels.indexer }}: {{ $value | humanizeDuration }} left"
+          description: >-
+            {{ $labels.type }} dispute {{ $labels.dispute }} is still pending. After its deadline
+            the fisherman may cancel it.
+
+      - alert: DisputeDeadline1Day
+        expr: |
+          max by (network, dispute, type, indexer, fisherman) (gm_dispute_deadline_timestamp) - time() <= 86400 > 0
+        labels:
+          team: Protocol and Network
+          priority: P2
+        annotations:
+          summary: "Dispute against {{ $labels.indexer }}: {{ $value | humanizeDuration }} left"
+          description: >-
+            {{ $labels.type }} dispute {{ $labels.dispute }} is still pending and its deadline
+            is less than a day away. After it the fisherman may cancel it.
+
+      - alert: DisputeDeadlinePassed
+        expr: |
+          time() - max by (network, dispute, type, indexer, fisherman) (gm_dispute_deadline_timestamp) >= 0
+        labels:
+          team: Protocol and Network
+          priority: P2
+        annotations:
+          summary: "Dispute against {{ $labels.indexer }} is past its deadline"
+          description: >-
+            {{ $labels.type }} dispute {{ $labels.dispute }} passed its deadline
+            {{ $value | humanizeDuration }} ago and is still pending. The fisherman may now
+            cancel it; arbitrators can still resolve it until they do.
